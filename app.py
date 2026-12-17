@@ -14,13 +14,26 @@ def clean_sizes_column(df, size_col='Size'):
 
 
 def clean_style_number(df):
-    """Rimuove il trattino finale dalla colonna 'Style Number'."""
+    """Rimuove il trattino finale dalla colonna 'Style Number' se presente."""
     df['Style Number'] = df['Style Number'].str.rstrip('-')
     return df
 
 
 def process_toteme(df):
-    """Sposta il codice colore finale dello Style Number nella colonna Color."""
+    """
+    Sposta il codice colore finale dello Style Number
+    nella colonna Color, senza alterare ordine e quantità.
+
+    Esempio:
+    Style Number: 271-WRD0413-001-012
+    Color: ASH
+
+    Risultato:
+    Style Number: 271-WRD0413-001
+    Color: 012 ASH
+    """
+
+    df = df.copy()
 
     parts = df['Style Number'].astype('string').str.extract(
         r'^(.+)-(\d{3})$'
@@ -39,29 +52,31 @@ def process_toteme(df):
     return df
 
 
-def pivot_sizes(df, toteme=False):
-    """Trasforma le righe delle taglie in colonne."""
+def pivot_sizes(df):
+    """
+    Trasforma le righe dei valori 'Size' in colonne,
+    ordina le colonne come specificato e rimuove 'Image'.
+    """
 
+    # Pulizia dei valori 'Size' e 'Style Number'
     df = clean_sizes_column(df)
     df = clean_style_number(df)
 
-    # Elaborazione specifica TOTEME
-    if toteme:
-        df = process_toteme(df)
+    # Rimozione della colonna 'Image' se esiste
+    if 'Image' in df.columns:
+        df.drop('Image', axis=1, inplace=True)
 
-    # Rimozione delle colonne non necessarie
-    columns_to_remove = [
-        'Image',
-        'Total Price (EUR)',
-        'Total Units',
-        'Units per pack'
-    ]
+    # Rimozione della colonna 'Total Price (EUR)' se esiste
+    if 'Total Price (EUR)' in df.columns:
+        df.drop('Total Price (EUR)', axis=1, inplace=True)
 
-    df.drop(
-        columns=columns_to_remove,
-        errors='ignore',
-        inplace=True
-    )
+    # Rimozione della colonna 'Total Units' se esiste
+    if 'Total Units' in df.columns:
+        df.drop('Total Units', axis=1, inplace=True)
+
+    # Rimozione della colonna 'Units per pack' se esiste
+    if 'Units per pack' in df.columns:
+        df.drop('Units per pack', axis=1, inplace=True)
 
     # Creazione del DataFrame pivotato
     df_pivot = df.pivot_table(
@@ -71,7 +86,7 @@ def pivot_sizes(df, toteme=False):
         aggfunc='sum'
     ).reset_index()
 
-    # Combina eventuali colonne multi-livello
+    # Combina i nomi delle colonne multi-livello in uno
     df_pivot.columns = [
         ' '.join(col).strip() if isinstance(col, tuple) else col
         for col in df_pivot.columns.values
@@ -80,10 +95,10 @@ def pivot_sizes(df, toteme=False):
     # Sostituzione degli zeri con valori vuoti
     df_pivot.replace({0: None}, inplace=True)
 
-    # Rimozione delle colonne completamente vuote
+    # Rimozione delle colonne delle taglie completamente vuote
     df_pivot.dropna(axis=1, how='all', inplace=True)
 
-    # Ordine delle taglie
+    # Definizione dell'ordine delle taglie
     predefined_size_order = [
         "OS", "O/S", "One size", "UNI",
         "XXXS", "XXS", "XXS/XS", "XS",
@@ -96,6 +111,7 @@ def pivot_sizes(df, toteme=False):
         if col not in df.columns
     ]
 
+    # Ordinamento delle colonne delle taglie
     predefined_sizes = [
         size for size in predefined_size_order
         if size in size_columns
@@ -106,6 +122,7 @@ def pivot_sizes(df, toteme=False):
         if size not in predefined_size_order
     ]
 
+    # Divisione delle taglie numeriche e non numeriche
     numeric_sizes = sorted(
         [size for size in undefined_sizes if size.isdigit()],
         key=int
@@ -115,13 +132,14 @@ def pivot_sizes(df, toteme=False):
         [size for size in undefined_sizes if not size.isdigit()]
     )
 
+    # Ordine finale delle taglie
     final_size_order = (
         predefined_sizes
         + non_numeric_sizes
         + numeric_sizes
     )
 
-    # Unione con le altre colonne
+    # Unione del pivot con le altre colonne non pivotate
     non_pivot_cols = df.columns.difference(
         ['Size', 'Qty']
     ).tolist()
@@ -156,6 +174,7 @@ def pivot_sizes(df, toteme=False):
         "Total Units"
     ]
 
+    # Filtra le colonne disponibili
     ordered_main_cols = [
         col for col in main_cols_order
         if col in df_final.columns
@@ -167,6 +186,7 @@ def pivot_sizes(df, toteme=False):
         and col in df_final.columns
     ]
 
+    # Organizzazione finale delle colonne
     final_columns = (
         ordered_main_cols
         + additional_cols
@@ -179,7 +199,7 @@ def pivot_sizes(df, toteme=False):
 
 
 def convert_df_to_excel(df, file_name):
-    """Converte il DataFrame in un file Excel."""
+    """Converte il DataFrame in un oggetto Excel."""
 
     output = BytesIO()
 
@@ -202,12 +222,12 @@ def convert_df_to_excel(df, file_name):
 
 
 def load_data(file_path):
-    """Carica i dati da un file Excel."""
+    """Carica i dati da un file Excel specificato."""
     return pd.read_excel(file_path)
 
 
 def convert_excel_dates(df):
-    """Converte le date nel formato YYYY-MM-DD."""
+    """Converte i numeri seriali delle date nel formato YYYY-MM-DD."""
 
     date_columns = ['Ship Start', 'Ship End']
 
@@ -220,21 +240,27 @@ def convert_excel_dates(df):
     return df
 
 
+# ==========================================================
 # INTERFACCIA STREAMLIT
+# ==========================================================
 
-st.title('NuOrder > Excel v1.3')
+st.title('NuOrder > Excel v1.4')
 
 uploaded_file = st.file_uploader(
     "Carica il tuo file Excel",
     type=['xlsx']
 )
 
-# Flag TOTEME
+# Flag elaborazione specifica TOTEME
 toteme = st.checkbox(
     "TOTEME",
     value=False,
-    help="Sposta il codice colore finale dello Style Number nella colonna Color."
+    help=(
+        "Sposta il codice colore finale dello Style Number "
+        "all'inizio della colonna Color."
+    )
 )
+
 
 if uploaded_file is not None:
 
@@ -242,13 +268,23 @@ if uploaded_file is not None:
 
     if not df.empty:
 
-        if toteme:
-            st.info("Elaborazione specifica TOTEME attiva.")
+        # Elaborazione originale senza modifiche
+        df_final = pivot_sizes(df)
 
-        df_final = pivot_sizes(df, toteme=toteme)
-
+        # Conversione delle date
         df_final = convert_excel_dates(df_final)
 
+        # ==================================================
+        # MODIFICA TOTEME SOLO DOPO L'ELABORAZIONE ORIGINALE
+        # ==================================================
+
+        if toteme:
+
+            df_final = process_toteme(df_final)
+
+            st.success("Elaborazione specifica TOTEME applicata.")
+
+        # Esportazione del file Excel
         processed_data, processed_file_name = convert_df_to_excel(
             df_final,
             uploaded_file.name
@@ -258,14 +294,19 @@ if uploaded_file is not None:
             label="📥 Scarica Excel",
             data=processed_data,
             file_name=processed_file_name,
-            mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            mime=(
+                'application/vnd.openxmlformats-officedocument.'
+                'spreadsheetml.sheet'
+            )
         )
 
     else:
+
         st.error(
             "Il DataFrame caricato è vuoto. "
             "Si prega di caricare un file con i dati."
         )
 
 else:
+
     st.info("Attendere il caricamento di un file Excel.")
